@@ -9,10 +9,11 @@ services:
     environment:
       NODE_ENV: production
       TRUST_PROXY: "true"
-      DATABASE_URL: ${DATABASE_URL}
     depends_on:
       migrate:
         condition: service_completed_successfully
+    secrets:
+      - aws_credentials
     expose:
       - "3000"
     networks:
@@ -48,13 +49,48 @@ services:
     env_file: .env
     environment:
       NODE_ENV: production
-      DATABASE_URL: ${DATABASE_URL}
-    command: ["node", "dist/cli.js", "db", "migrate"]
+    command: ["node", "--import", "./dist/preload.js", "dist/cli.js", "db", "migrate"]
     depends_on:
       postgres:
         condition: service_healthy
+    secrets:
+      - aws_credentials
     networks:
       - default
+
+  postgres-password:
+    image: ${IMAGE_REF:?set IMAGE_REF to a pinned yz-auth image}
+    user: "0:0"
+    restart: "no"
+    env_file: .env
+    environment:
+      HOME: /tmp
+    entrypoint:
+      - /bin/sh
+      - -c
+      - |
+        set -eu
+        umask 077
+        node dist/print-parameter.js "$SSM_PREFIX/POSTGRES_PASSWORD" > /run/postgres-secret/postgres_password
+        chown 999:999 /run/postgres-secret/postgres_password
+        chmod 600 /run/postgres-secret/postgres_password
+    secrets:
+      - aws_credentials
+    volumes:
+      - postgres-password:/run/postgres-secret
+    read_only: true
+    tmpfs:
+      - /tmp
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 128m
+    networks:
+      - default
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
 
   postgres:
     image: postgres:17
@@ -62,9 +98,13 @@ services:
     environment:
       POSTGRES_DB: yz_auth
       POSTGRES_USER: yz_auth
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_PASSWORD_FILE: /run/secrets/postgres_password
+    depends_on:
+      postgres-password:
+        condition: service_completed_successfully
     volumes:
       - postgres-data:/var/lib/postgresql/data
+      - postgres-password:/run/secrets
     mem_limit: 512m
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U yz_auth -d yz_auth"]
@@ -84,5 +124,10 @@ networks:
   proxy:
     external: true
 
+secrets:
+  aws_credentials:
+    file: /etc/yz-infra/aws/yz-auth.credentials
+
 volumes:
   postgres-data:
+  postgres-password:

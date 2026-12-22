@@ -15,4 +15,4 @@ COPY --from=build /app/dist ./dist
 COPY src/web/views ./src/web/views
 USER node
 EXPOSE 3000
-CMD ["node", "dist/server.js"]
+CMD ["node", "--import", "./dist/preload.js", "dist/server.js"]

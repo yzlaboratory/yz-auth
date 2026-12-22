@@ -10,6 +10,10 @@ resource "aws_sesv2_configuration_set" "transactional" {
       engagement_metrics = "DISABLED"
     }
   }
+
+  lifecycle {
+    ignore_changes = [delivery_options]
+  }
 }
 
 resource "aws_sesv2_email_identity" "sender" {

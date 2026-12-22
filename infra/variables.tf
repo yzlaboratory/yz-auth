@@ -14,19 +14,3 @@ variable "mail_subdomain" {
   type        = string
   default     = "mail"
 }
-
-variable "backup_bucket_name" {
-  description = "Globally unique S3 bucket name for encrypted yz-auth PostgreSQL backups."
-  type        = string
-}
-
-variable "backup_retention_days" {
-  description = "Number of days to retain current PostgreSQL backup objects."
-  type        = number
-  default     = 30
-
-  validation {
-    condition     = var.backup_retention_days >= 1 && var.backup_retention_days <= 3650
-    error_message = "Backup retention must be between 1 and 3650 days."
-  }
-}

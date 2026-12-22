@@ -1,5 +1,3 @@
-aws_region            = "eu-central-1"
-dns_zone              = "example.com"
-mail_subdomain        = "mail"
-backup_bucket_name    = "replace-with-your-unique-backup-bucket"
-backup_retention_days = 30
+aws_region     = "eu-central-1"
+dns_zone       = "example.com"
+mail_subdomain = "mail"

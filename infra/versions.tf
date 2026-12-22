@@ -6,10 +6,6 @@ terraform {
       source  = "hashicorp/aws"
       version = "6.71.0"
     }
-    porkbun = {
-      source  = "jianyuan/porkbun"
-      version = "0.3.4"
-    }
   }
 
   backend "s3" {
@@ -21,5 +17,3 @@ terraform {
 provider "aws" {
   region = var.aws_region
 }
-
-provider "porkbun" {}

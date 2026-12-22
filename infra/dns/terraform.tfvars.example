@@ -1,0 +1,5 @@
+aws_region       = "eu-central-1"
+dns_zone         = "example.com"
+mail_subdomain   = "mail"
+dkim_hosted_zone = "dkim.amazonses.com"
+dmarc_value      = "v=DMARC1; p=quarantine"

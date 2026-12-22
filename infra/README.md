@@ -3,7 +3,8 @@
 This directory contains two independent Terraform root modules:
 
 - `bootstrap/` creates the versioned, encrypted, private S3 bucket used for Terraform state.
-- The root `infra/` module manages SESv2, runtime IAM identities, encrypted PostgreSQL backup storage, and Porkbun DNS in `eu-central-1`.
+- The root `infra/` module manages SESv2, runtime IAM identities, and encrypted PostgreSQL backup storage in `eu-central-1`.
+- The `dns/` module manages the SES DKIM, MAIL FROM, and DMARC records.
 
 The main module uses an S3 backend with server-side encryption and native S3 lockfiles. It does not require DynamoDB. The bootstrap module uses local state so that the state bucket does not depend on itself.
 
@@ -12,40 +13,30 @@ The main module uses an S3 backend with server-side encryption and native S3 loc
 The main module manages:
 
 - A domain SESv2 identity with Easy DKIM and RSA 2048-bit keys.
-- Three DKIM CNAME records.
-- A dedicated `bounce.<mail-subdomain>.<dns-zone>` MAIL FROM domain with one MX record and one SPF TXT record.
-- A DMARC TXT record for the sending domain.
 - A configuration set with sending enabled, VDM engagement metrics disabled, no custom tracking domain, and no open/click event destinations.
 - An IAM user, policy, policy attachment, and access key limited to `ses:SendEmail` on the identity and configuration set.
-- Optional application A and AAAA records when the corresponding VPS addresses are supplied.
 - A private, versioned, AES256-encrypted backup bucket with 30-day current-object retention and separate lifecycle cleanup for old versions and incomplete uploads.
 - A dedicated backup IAM user limited to listing and writing the `yz-auth/` backup prefix; it cannot read backups or access SES.
 
-With the default variables and `dns_zone = "example.com"`, the names are:
+DNS records for the SES identity are managed by `dns/`. With the default
+variables and `dns_zone = "example.com"`, the names are:
 
 - Sender identity and From domain: `mail.example.com`
 - From address: `no-reply@mail.example.com`
-- MAIL FROM domain: `bounce.mail.example.com`
-- DMARC name: `_dmarc.mail.example.com`
-- Application name: `auth.example.com`
 
 ## Prerequisites
 
 1. Install Terraform 1.11 or newer within the supported 1.x range.
 2. Use AWS operator credentials that can manage the bootstrap and main resources. Do not use the send-only runtime access key for Terraform.
-3. Create a Porkbun API key restricted to DNS management for the required domain. Enable API access for that domain in Porkbun.
-4. Confirm that the domain uses Porkbun authoritative nameservers.
-5. Choose globally unique S3 state and backup bucket names.
-6. Request SES production access separately if the account is still in the SES sandbox.
+3. Confirm that the domain uses Porkbun authoritative nameservers.
+4. Choose globally unique S3 state and backup bucket names.
+5. Request SES production access separately if the account is still in the SES sandbox.
 
-Supply Porkbun credentials through the environment whenever planning or applying the main module:
-
-```bash
-export PORKBUN_API_KEY='pk1_replace_me'
-export PORKBUN_SECRET_KEY='sk1_replace_me'
-```
-
-Do not write either value to Terraform files. AWS credentials use the standard AWS provider chain, such as an operator profile or AWS environment variables.
+The `dns/` module needs a Porkbun API key restricted to DNS management for the
+required domain. Supply it through the environment when planning or applying
+that module. Do not write either value to Terraform files. AWS credentials use
+the standard AWS provider chain, such as an operator profile or AWS environment
+variables.
 
 ## 1. Bootstrap the state bucket
 
@@ -83,9 +74,8 @@ Edit `terraform.tfvars`:
 - Leave `aws_region = "eu-central-1"` unless deployment must move; it defaults to `eu-central-1` and must match the SES region.
 - Set `dns_zone` to the actual zone without a trailing dot.
 - Set `backup_bucket_name` to a new, globally unique bucket for PostgreSQL backups and adjust `backup_retention_days` only when a different retention period is required.
-- Set `app_ipv4_address` and/or `app_ipv6_address` to create application records. Leave them `null` to omit those records.
-- Adjust the mail/application subdomains or DMARC policy only when required.
-- Initially leave `dkim_hosted_zone = "dkim.amazonses.com"`, which is the documented value for `eu-central-1`. Compare it with SES after the first apply as described below.
+
+DNS-specific settings live in `dns/terraform.tfvars`.
 
 Initialize the partial S3 backend, review a plan, and apply only that reviewed plan:
 
@@ -172,7 +162,7 @@ Before enabling runtime sending, require:
 - `CurrentKeyLength`: `RSA_2048_BIT`
 - `MailFrom`: `SUCCESS`
 
-Compare `SigningHostedZone` with `dkim_hosted_zone`. AWS provider 6.71.0 exposes DKIM tokens but not this hosted-zone value, so the DNS target is an explicit input. If SES reports a different value, update `terraform.tfvars`, plan, apply, and wait for verification again.
+DNS verification is documented in `dns/README.md`. If SES reports a different `SigningHostedZone`, update `dns/terraform.tfvars`, plan, apply, and wait for verification again.
 
 Verify the effective configuration-set settings:
 
@@ -201,11 +191,9 @@ Inspect public DNS where applicable:
 dig +short MX "$MAIL_FROM_DOMAIN"
 dig +short TXT "$MAIL_FROM_DOMAIN"
 dig +short TXT "_dmarc.${MAIL_DOMAIN}"
-dig +short A "$APP_DOMAIN"
-dig +short AAAA "$APP_DOMAIN"
 ```
 
-Expected MAIL FROM answers are priority `10` with `feedback-smtp.eu-central-1.amazonses.com` and SPF value `v=spf1 include:amazonses.com ~all`. Keep exactly one MX record and one SPF TXT record at the MAIL FROM hostname. Application lookups return no records when both IP inputs are `null`.
+Expected MAIL FROM answers are priority `10` with `feedback-smtp.eu-central-1.amazonses.com` and SPF value `v=spf1 include:amazonses.com ~all`. Keep exactly one MX record and one SPF TXT record at the MAIL FROM hostname. The `auth.<dns_zone>` A/AAAA records are owned by `yz-infra`.
 
 ## 5. Backup and restore verification
 

@@ -11,7 +11,7 @@ yz-auth is a self-hosted, multi-tenant OpenID Connect authentication service for
 - VPS-only tenant/client administration CLI.
 - PostgreSQL-backed OIDC state and transactional email outbox.
 - AWS SES delivery in production and Mailpit in development.
-- Terraform for SES, IAM, Porkbun DNS, and remote state.
+- Terraform for SES, IAM, Porkbun DNS, and remote state, split between `infra/` and `infra/dns/`.
 - Docker Compose deployment behind the shared Traefik proxy, with PostgreSQL.
 
 Architectural decisions and deferred scope are recorded in [`docs/adr/`](docs/adr/README.md).
@@ -117,7 +117,7 @@ Every successful CI run on `main` builds and publishes the application image to 
 
 ## Production
 
-1. Provision and verify SES/DNS using [`infra/README.md`](infra/README.md). SES production access, AWS/Porkbun credentials, domain values, and the initial state-bucket bootstrap are operator tasks.
+1. Provision SES/IAM/backups with [`infra/README.md`](infra/README.md) and the SES mail DNS records with [`infra/dns/README.md`](infra/dns/README.md). SES production access, AWS/Porkbun credentials, domain values, and the initial state-bucket bootstrap are operator tasks.
 2. Copy `.env.production.example` to `.env` on the VPS and replace every secret and domain value. Use the SES outputs from Terraform.
 3. Restrict SSH and ensure the VPS has current security updates. Back up `.env` and encryption keys securely; losing `KEY_ENCRYPTION_KEY` makes stored signing keys and client secrets unreadable.
 4. Deploy with the `Deploy` GitHub Actions workflow. It calls the reusable workflow in `yz-infra`, pulls the pinned `sha-<7>` image from GHCR, and runs `docker compose up -d --remove-orphans --wait`.

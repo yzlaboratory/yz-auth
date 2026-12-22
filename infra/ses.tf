@@ -25,6 +25,4 @@ resource "aws_sesv2_email_identity_mail_from_attributes" "sender" {
   email_identity         = aws_sesv2_email_identity.sender.email_identity
   mail_from_domain       = local.mail_from_domain
   behavior_on_mx_failure = "REJECT_MESSAGE"
-
-  depends_on = [porkbun_dns_record.ses_mail_from_mx]
 }

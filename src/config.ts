@@ -77,6 +77,10 @@ export function loadConfig(source: NodeJS.ProcessEnv = process.env): AppConfig {
     throw new Error('EMAIL_DRIVER must be ses in production')
   }
 
+  if (environment.NODE_ENV === 'production' && !environment.INTERNAL_API_TOKEN) {
+    throw new Error('INTERNAL_API_TOKEN is required in production')
+  }
+
   return {
     environment: environment.NODE_ENV,
     host: environment.HOST,

@@ -3,22 +3,23 @@ import test from 'node:test'
 import type { FastifyRequest } from 'fastify'
 import { sensitiveRateLimitKey } from '../src/web/rate-limit.js'
 
-test('sensitive throttles remain stable across source IPs and separate tenant accounts', () => {
-  const first = sensitiveRateLimitKey(request('198.51.100.1', 'Person@Example.com', 'acme'))
-  const rotatedIp = sensitiveRateLimitKey(request('203.0.113.2', 'person@example.com', 'acme'))
-  const otherAccount = sensitiveRateLimitKey(request('198.51.100.1', 'other@example.com', 'acme'))
-  const otherTenant = sensitiveRateLimitKey(request('198.51.100.1', 'person@example.com', 'other'))
+test('sensitive throttles key by source IP and separate tenant accounts', () => {
+  const first = sensitiveRateLimitKey(request('198.51.100.1', 'acme'))
+  const rotatedEmail = sensitiveRateLimitKey(request('198.51.100.1', 'acme'))
+  const otherClient = sensitiveRateLimitKey(request('203.0.113.2', 'acme'))
+  const otherTenant = sensitiveRateLimitKey(request('198.51.100.1', 'other'))
 
-  assert.equal(first, rotatedIp)
-  assert.notEqual(first, otherAccount)
+  assert.equal(first, rotatedEmail)
+  assert.notEqual(first, otherClient)
   assert.notEqual(first, otherTenant)
 })
 
-function request(ip: string, email: string, slug: string): FastifyRequest {
+function request(ip: string, slug: string): FastifyRequest {
   return {
     ip,
+    headers: {},
     params: { slug },
-    body: { email },
+    body: { email: 'person@example.com' },
     routeOptions: { url: '/t/:slug/interaction/:uid/login' },
   } as unknown as FastifyRequest
 }

@@ -24,6 +24,8 @@ export interface Account {
 
 interface AccountWithPassword extends Account {
   passwordHash: string
+  failedLoginAttempts: number
+  lockedUntil: string | null
 }
 
 function withoutPassword(account: AccountWithPassword): Account {
@@ -43,6 +45,8 @@ interface AccountRow {
   password_hash: string
   status: 'active' | 'disabled'
   email_verified_at: string | null
+  failed_login_attempts: number
+  locked_until: string | null
 }
 
 interface TokenIssueInput {
@@ -119,32 +123,78 @@ export class AccountService {
     const email = emailSchema.parse(input.email)
     const normalizedEmail = normalizeEmail(email)
     const passwordHash = await hashPassword(randomUUID())
-    const rows = await this.database<AccountRow[]>`
-      insert into accounts (
-        id, tenant_id, email, normalized_email, password_hash, status, email_verified_at
-      ) values (
-        ${randomUUID()}, ${input.tenant.id}, ${email}, ${normalizedEmail}, ${passwordHash}, 'active', now()
-      )
-      on conflict (tenant_id, normalized_email) do update set
-        status = 'active',
-        email_verified_at = coalesce(accounts.email_verified_at, now()),
-        updated_at = now()
-      returning ${this.accountColumns}
-    `
+    const account = await this.database.begin(async (transaction) => {
+      const rows = await transaction<AccountRow[]>`
+        insert into accounts (
+          id, tenant_id, email, normalized_email, password_hash, status, email_verified_at
+        ) values (
+          ${randomUUID()}, ${input.tenant.id}, ${email}, ${normalizedEmail}, ${passwordHash}, 'active', now()
+        )
+        on conflict (tenant_id, normalized_email) do update set
+          status = 'active',
+          password_hash = excluded.password_hash,
+          email_verified_at = coalesce(accounts.email_verified_at, now()),
+          failed_login_attempts = 0,
+          locked_until = null,
+          updated_at = now()
+        returning ${this.accountColumns}
+      `
 
-    const account = this.mapAccount(rows[0]!)
-    await recordAuditEvent(this.database, {
-      tenantId: input.tenant.id,
-      accountId: account.id,
-      eventType: 'account.invited',
-      ipAddress: input.ipAddress,
+      const mapped = this.mapAccount(rows[0]!)
+      await this.revokeAuthenticationState(transaction, input.tenant.id, mapped.id)
+      await recordAuditEvent(transaction, {
+        tenantId: input.tenant.id,
+        accountId: mapped.id,
+        eventType: 'account.invited',
+        ipAddress: input.ipAddress,
+      })
+      return mapped
     })
+
     await this.requestPasswordReset({
       tenant: input.tenant,
       email: account.email,
       ipAddress: input.ipAddress,
     })
     return true
+  }
+
+  async disableAccount(input: {
+    tenant: Tenant
+    email: string
+    ipAddress: string | null
+  }): Promise<boolean> {
+    const email = emailSchema.parse(input.email)
+    const normalizedEmail = normalizeEmail(email)
+    return this.database.begin(async (transaction) => {
+      const rows = await transaction<{ id: string }[]>`
+        update accounts
+        set status = 'disabled',
+            failed_login_attempts = 0,
+            locked_until = null,
+            updated_at = now()
+        where tenant_id = ${input.tenant.id} and normalized_email = ${normalizedEmail}
+        returning id
+      `
+      const accountId = rows[0]?.id
+      if (!accountId) {
+        return false
+      }
+
+      await transaction`
+        update one_time_tokens set consumed_at = now()
+        where tenant_id = ${input.tenant.id} and account_id = ${accountId}
+          and consumed_at is null
+      `
+      await this.revokeAuthenticationState(transaction, input.tenant.id, accountId)
+      await recordAuditEvent(transaction, {
+        tenantId: input.tenant.id,
+        accountId,
+        eventType: 'account.disabled',
+        ipAddress: input.ipAddress,
+      })
+      return true
+    })
   }
 
   async resendVerification(input: {
@@ -253,7 +303,19 @@ export class AccountService {
     }
 
     const isValid = await verifyPassword(password, account.passwordHash)
-    if (!isValid || account.status !== 'active') {
+    const isLocked = Boolean(
+      account.lockedUntil && new Date(account.lockedUntil).getTime() > Date.now(),
+    )
+    if (!isValid || account.status !== 'active' || isLocked) {
+      const attempts = account.failedLoginAttempts + 1
+      const lockedUntil = attempts >= 5
+        ? new Date(Date.now() + 15 * 60 * 1000)
+        : null
+      await this.database`
+        update accounts
+        set failed_login_attempts = ${attempts}, locked_until = ${lockedUntil}, updated_at = now()
+        where tenant_id = ${account.tenantId} and id = ${account.id}
+      `
       await recordAuditEvent(this.database, {
         tenantId: account.tenantId,
         accountId: account.id,
@@ -273,6 +335,11 @@ export class AccountService {
       return { status: 'unverified' }
     }
 
+    await this.database`
+      update accounts
+      set failed_login_attempts = 0, locked_until = null, updated_at = now()
+      where tenant_id = ${account.tenantId} and id = ${account.id}
+    `
     await recordAuditEvent(this.database, {
       tenantId: account.tenantId,
       accountId: account.id,
@@ -376,7 +443,11 @@ export class AccountService {
       }
 
       const updated = await transaction`
-        update accounts set password_hash = ${passwordHash}, updated_at = now()
+        update accounts
+        set password_hash = ${passwordHash},
+            failed_login_attempts = 0,
+            locked_until = null,
+            updated_at = now()
         where tenant_id = ${input.tenant.id} and id = ${accountId} and status = 'active'
       `
 
@@ -412,7 +483,9 @@ export class AccountService {
 
   private get accountColumns() {
     return this.database`
-      id, tenant_id, email, normalized_email, password_hash, status, email_verified_at::text as email_verified_at
+      id, tenant_id, email, normalized_email, password_hash, status,
+      email_verified_at::text as email_verified_at,
+      failed_login_attempts, locked_until::text as locked_until
     `
   }
 
@@ -448,6 +521,8 @@ export class AccountService {
       passwordHash: row.password_hash,
       status: row.status,
       emailVerifiedAt: row.email_verified_at,
+      failedLoginAttempts: row.failed_login_attempts,
+      lockedUntil: row.locked_until,
     }
   }
 

@@ -61,6 +61,9 @@ Other administration commands:
 ```sh
 npm run cli -- tenants list
 npm run cli -- tenants disable --slug acme
+npm run cli -- tenants disable-signup --slug acme
+npm run cli -- tenants enable-signup --slug acme
+npm run cli -- accounts disable --tenant acme --email person@example.com
 npm run cli -- clients list --tenant acme
 npm run cli -- clients disable --tenant acme --client-id <client-id>
 npm run cli -- clients rotate-secret --tenant acme --client-id <client-id>
@@ -118,7 +121,7 @@ Every successful CI run on `main` builds and publishes the application image to 
 ## Production
 
 1. Provision the SES identity with [`infra/README.md`](infra/README.md) and the SES mail DNS records with [`infra/dns/README.md`](infra/dns/README.md). The shared `yz-auth-ses` IAM user and host restic backups are managed outside this repo. SES production access, AWS/Porkbun credentials, domain values, and the initial state-bucket bootstrap are operator tasks.
-2. Copy `.env.production.example` to `.env` on the VPS. It contains only bootstrap values. Provision the app SSM credential with `yz-infra/scripts/aws-app-access.sh provision yz-auth /yz/auth/prod deploy@<tailscale-ip>` and seed `/yz/auth/prod/` with `DATABASE_URL`, `COOKIE_KEYS`, `KEY_ENCRYPTION_KEY`, `POSTGRES_PASSWORD`, `SES_FROM_ADDRESS`, and `SES_CONFIGURATION_SET_NAME`.
+2. Copy `.env.production.example` to `.env` on the VPS. It contains only bootstrap values. Provision the app SSM credential with `yz-infra/scripts/aws-app-access.sh provision yz-auth /yz/auth/prod deploy@<tailscale-ip>` and seed `/yz/auth/prod/` with `DATABASE_URL`, `COOKIE_KEYS`, `KEY_ENCRYPTION_KEY`, `POSTGRES_PASSWORD`, `SES_FROM_ADDRESS`, `SES_CONFIGURATION_SET_NAME`, and `INTERNAL_API_TOKEN` (at least 32 characters; required in production). Internal account APIs derive the per-tenant bearer token as `HMAC-SHA256(INTERNAL_API_TOKEN, "internal-api:<tenant-slug>")`; give each app only its own derived token.
 3. Restrict SSH and ensure the VPS has current security updates. Back up the SSM parameters and `KEY_ENCRYPTION_KEY` securely; losing `KEY_ENCRYPTION_KEY` makes stored signing keys and client secrets unreadable.
 4. Deploy with the `Deploy` GitHub Actions workflow. It calls the reusable workflow in `yz-infra`, pulls the pinned `sha-<7>` image from GHCR, and runs `docker compose up -d --remove-orphans --wait`.
 

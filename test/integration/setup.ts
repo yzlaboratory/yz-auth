@@ -24,6 +24,7 @@ export const integrationConfig: AppConfig = {
     secure: false,
   },
   emailOutboxPollMs: 60_000,
+  internalApiToken: 'integration-master-token-1234567890',
 }
 
 export interface IntegrationContext {

@@ -41,7 +41,7 @@ export async function buildApp(
   const providers = new OidcProviderManager(database, tenants, accounts, config)
   const mailSender = dependencies.mailSender ?? createMailSender(config.email)
   const startOutboxWorker = dependencies.startOutboxWorker ?? true
-  const server = Fastify({
+  const server: FastifyInstance = Fastify({
     logger: config.environment === 'test' ? false : {
       level: 'info',
       redact: {
@@ -54,7 +54,9 @@ export async function buildApp(
         censor: '[redacted]',
       },
     },
-    trustProxy: config.trustProxy,
+    trustProxy: config.trustProxy
+      ? (_address: string, hop: number) => hop === 0
+      : false,
     bodyLimit: 16 * 1024,
   })
   const outboxWorker = new EmailOutboxWorker(
@@ -80,6 +82,12 @@ export async function buildApp(
     },
   })
 
+  await server.register(rateLimit, {
+    max: 200,
+    timeWindow: '1 minute',
+    hook: 'preHandler',
+  })
+
   registerInternalRoutes(server, accounts, tenants, config)
 
   server.get('/health/live', () => ({ status: 'ok' }))
@@ -94,11 +102,6 @@ export async function buildApp(
     await web.register(view, {
       engine: { ejs },
       root: path.join(process.cwd(), 'src/web/views'),
-    })
-    await web.register(rateLimit, {
-      max: 200,
-      timeWindow: '1 minute',
-      hook: 'preHandler',
     })
 
     web.get('/assets/auth.css', (_request, reply) => {

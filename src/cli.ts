@@ -5,6 +5,7 @@ import { createDatabase, migrateDatabase } from './db/database.js'
 import { loadEnvironmentFile } from './load-environment.js'
 import { required } from './required.js'
 import { createEncryptionKey } from './security/secret-cipher.js'
+import { AccountService } from './accounts/account-service.js'
 import { TenantService } from './tenants/tenant-service.js'
 
 loadEnvironmentFile()
@@ -22,6 +23,7 @@ const { values, positionals } = parseArgs({
     'resource-uri': { type: 'string', multiple: true },
     public: { type: 'boolean' },
     'skip-consent': { type: 'boolean' },
+    email: { type: 'string' },
   },
 })
 
@@ -38,6 +40,7 @@ if (resource === 'secrets' && action === 'generate') {
 const config = loadConfig()
 const database = createDatabase(config.databaseUrl)
 const tenants = new TenantService(database, config.encryptionKey)
+const accounts = new AccountService(database, config.encryptionKey)
 
 try {
   if (resource === 'db' && action === 'migrate') {
@@ -57,6 +60,7 @@ async function executeCommand(): Promise<void> {
     'tenants disable': disableTenant,
     'tenants enable-signup': () => setTenantSignup(true),
     'tenants disable-signup': () => setTenantSignup(false),
+    'accounts disable': disableAccount,
     'clients create': createClient,
     'clients list': listClients,
     'clients disable': disableClient,
@@ -66,7 +70,7 @@ async function executeCommand(): Promise<void> {
   const command = commands[`${resource} ${action}`]
 
   if (!command) {
-    throw new Error('Expected db migrate, tenants create|list|disable|enable-signup|disable-signup, clients create|list|disable|rotate-secret, or secrets generate')
+    throw new Error('Expected db migrate, tenants create|list|disable|enable-signup|disable-signup, accounts disable, clients create|list|disable|rotate-secret, or secrets generate')
   }
 
   await command()
@@ -94,6 +98,22 @@ async function setTenantSignup(enabled: boolean): Promise<void> {
   const updated = await tenants.setSignupEnabled(required(values.slug, '--slug'), enabled)
   print({ signupEnabled: updated ? enabled : null })
   process.exitCode = updated ? 0 : 1
+}
+
+async function disableAccount(): Promise<void> {
+  const tenant = await tenants.getTenant(required(values.tenant, '--tenant'))
+  if (!tenant || tenant.status !== 'active') {
+    print({ disabled: false })
+    process.exitCode = 1
+    return
+  }
+  const disabled = await accounts.disableAccount({
+    tenant,
+    email: required(values.email, '--email'),
+    ipAddress: null,
+  })
+  print({ disabled })
+  process.exitCode = disabled ? 0 : 1
 }
 
 async function createClient(): Promise<void> {

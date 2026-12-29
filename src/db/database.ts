@@ -174,4 +174,17 @@ const migrations = [
       alter table clients add column skip_consent boolean not null default false;
     `,
   },
+  {
+    version: '0004_tenant_signup_default_false',
+    sql: `
+      alter table tenants alter column signup_enabled set default false;
+    `,
+  },
+  {
+    version: '0005_account_lockout',
+    sql: `
+      alter table accounts add column failed_login_attempts integer not null default 0;
+      alter table accounts add column locked_until timestamptz;
+    `,
+  },
 ] as const

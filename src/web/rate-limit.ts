@@ -1,3 +1,4 @@
+import { isIP } from 'node:net'
 import type { FastifyRequest } from 'fastify'
 
 export const sensitiveRateLimit = {
@@ -6,13 +7,17 @@ export const sensitiveRateLimit = {
   keyGenerator: sensitiveRateLimitKey,
 }
 
+export function clientIp(request: FastifyRequest): string {
+  if (request.routeOptions.url?.startsWith('/internal/')) {
+    const forwarded = request.headers['x-yz-client-ip']
+    if (typeof forwarded === 'string' && isIP(forwarded.trim())) {
+      return forwarded.trim()
+    }
+  }
+  return request.ip
+}
+
 export function sensitiveRateLimitKey(request: FastifyRequest): string {
   const parameters = request.params as { slug?: string }
-  const body = request.body as { email?: unknown } | undefined
-  const email = typeof body?.email === 'string'
-    ? body.email.trim().toLowerCase()
-    : ''
-  const identity = email || request.ip
-
-  return `${request.routeOptions.url}:${parameters.slug ?? ''}:${identity}`
+  return `${request.routeOptions.url}:${parameters.slug ?? ''}:${clientIp(request)}`
 }

@@ -30,12 +30,21 @@ test('production requires HTTPS and SES', () => {
     PUBLIC_BASE_URL: 'https://auth.example.com',
   }), /must be ses/)
 
+  assert.throws(() => loadConfig({
+    ...baseEnvironment,
+    NODE_ENV: 'production',
+    PUBLIC_BASE_URL: 'https://auth.example.com',
+    EMAIL_DRIVER: 'ses',
+    SES_FROM_ADDRESS: 'no-reply@mail.example.com',
+  }), /INTERNAL_API_TOKEN/)
+
   const config = loadConfig({
     ...baseEnvironment,
     NODE_ENV: 'production',
     PUBLIC_BASE_URL: 'https://auth.example.com',
     EMAIL_DRIVER: 'ses',
     SES_FROM_ADDRESS: 'no-reply@mail.example.com',
+    INTERNAL_API_TOKEN: '0123456789abcdef0123456789abcdef',
   })
   assert.equal(config.email.driver, 'ses')
 })

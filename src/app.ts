@@ -8,6 +8,7 @@ import ejs from 'ejs'
 import Fastify, { type FastifyInstance } from 'fastify'
 import { ZodError } from 'zod'
 import { registerAccountRoutes } from './accounts/routes.js'
+import { registerInternalRoutes } from './accounts/internal-routes.js'
 import { AccountService } from './accounts/account-service.js'
 import { ClientError } from './client-error.js'
 import type { AppConfig } from './config.js'
@@ -78,6 +79,8 @@ export async function buildApp(
       },
     },
   })
+
+  registerInternalRoutes(server, accounts, tenants, config)
 
   server.get('/health/live', () => ({ status: 'ok' }))
   server.get('/health/ready', async () => {

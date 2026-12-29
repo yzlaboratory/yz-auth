@@ -37,6 +37,9 @@ export function registerAccountRoutes(
     async (request, reply) => {
       const tenant = await requireActiveTenant(request, reply, tenants)
       if (!tenant) return
+      if (!tenant.signupEnabled) {
+        return renderSignupDisabled(reply, tenant.name)
+      }
 
       return reply.viewAsync('signup.ejs', {
         tenantName: tenant.name,
@@ -55,6 +58,9 @@ export function registerAccountRoutes(
     async (request, reply) => {
       const tenant = await requireActiveTenant(request, reply, tenants)
       if (!tenant) return
+      if (!tenant.signupEnabled) {
+        return renderSignupDisabled(reply, tenant.name)
+      }
       if (!hasValidCsrfToken(request, request.body._csrf)) {
         return renderInvalidCsrf(reply, tenant)
       }
@@ -281,6 +287,10 @@ function renderCheckYourInbox(reply: FastifyReply, tenantName: string): Promise<
 
 function renderInvalidResetLink(reply: FastifyReply, tenantName: string): Promise<string> {
   return renderMessage(reply, 400, tenantName, 'Invalid reset link', 'This password reset link is invalid, used, or expired. Request a new one.')
+}
+
+function renderSignupDisabled(reply: FastifyReply, tenantName: string): Promise<string> {
+  return renderMessage(reply, 403, tenantName, 'Signup disabled', 'Self-service signup is disabled. Contact the administrator to be invited.')
 }
 
 async function ensureMinimumDuration(startedAt: number, minimumMs: number): Promise<void> {

@@ -21,6 +21,7 @@ const { values, positionals } = parseArgs({
     'post-logout-redirect-uri': { type: 'string', multiple: true },
     'resource-uri': { type: 'string', multiple: true },
     public: { type: 'boolean' },
+    'skip-consent': { type: 'boolean' },
   },
 })
 
@@ -54,6 +55,8 @@ async function executeCommand(): Promise<void> {
     'tenants create': createTenant,
     'tenants list': listTenants,
     'tenants disable': disableTenant,
+    'tenants enable-signup': () => setTenantSignup(true),
+    'tenants disable-signup': () => setTenantSignup(false),
     'clients create': createClient,
     'clients list': listClients,
     'clients disable': disableClient,
@@ -63,7 +66,7 @@ async function executeCommand(): Promise<void> {
   const command = commands[`${resource} ${action}`]
 
   if (!command) {
-    throw new Error('Expected db migrate, tenants create|list|disable, clients create|list|disable|rotate-secret, or secrets generate')
+    throw new Error('Expected db migrate, tenants create|list|disable|enable-signup|disable-signup, clients create|list|disable|rotate-secret, or secrets generate')
   }
 
   await command()
@@ -87,6 +90,12 @@ async function disableTenant(): Promise<void> {
   process.exitCode = disabled ? 0 : 1
 }
 
+async function setTenantSignup(enabled: boolean): Promise<void> {
+  const updated = await tenants.setSignupEnabled(required(values.slug, '--slug'), enabled)
+  print({ signupEnabled: updated ? enabled : null })
+  process.exitCode = updated ? 0 : 1
+}
+
 async function createClient(): Promise<void> {
   const result = await tenants.createClient({
     tenantSlug: required(values.tenant, '--tenant'),
@@ -95,6 +104,7 @@ async function createClient(): Promise<void> {
     postLogoutRedirectUris: values['post-logout-redirect-uri'] ?? [],
     resourceUris: values['resource-uri'] ?? [],
     isPublic: values.public ?? false,
+    skipConsent: values['skip-consent'] ?? false,
   })
   print(result)
   process.exitCode = result ? 0 : 1

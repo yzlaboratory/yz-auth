@@ -21,6 +21,7 @@ const environmentSchema = z.object({
   SES_FROM_ADDRESS: z.string().optional(),
   SES_CONFIGURATION_SET_NAME: z.string().default('yz-auth-transactional'),
   EMAIL_OUTBOX_POLL_MS: z.coerce.number().int().min(100).default(1000),
+  INTERNAL_API_TOKEN: z.string().min(32).optional(),
 })
 
 export interface SmtpEmailConfig {
@@ -51,6 +52,7 @@ export interface AppConfig {
   encryptionKey: Buffer
   email: EmailConfig
   emailOutboxPollMs: number
+  internalApiToken: string | undefined
 }
 
 export function loadConfig(source: NodeJS.ProcessEnv = process.env): AppConfig {
@@ -86,6 +88,7 @@ export function loadConfig(source: NodeJS.ProcessEnv = process.env): AppConfig {
     encryptionKey,
     email: loadEmailConfig(environment),
     emailOutboxPollMs: environment.EMAIL_OUTBOX_POLL_MS,
+    internalApiToken: environment.INTERNAL_API_TOKEN,
   }
 }
 

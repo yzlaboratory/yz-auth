@@ -111,6 +111,42 @@ export class AccountService {
     })
   }
 
+  async createInvitedAccount(input: {
+    tenant: Tenant
+    email: string
+    ipAddress: string | null
+  }): Promise<boolean> {
+    const email = emailSchema.parse(input.email)
+    const normalizedEmail = normalizeEmail(email)
+    const passwordHash = await hashPassword(randomUUID())
+    const rows = await this.database<AccountRow[]>`
+      insert into accounts (
+        id, tenant_id, email, normalized_email, password_hash, status, email_verified_at
+      ) values (
+        ${randomUUID()}, ${input.tenant.id}, ${email}, ${normalizedEmail}, ${passwordHash}, 'active', now()
+      )
+      on conflict (tenant_id, normalized_email) do update set
+        status = 'active',
+        email_verified_at = coalesce(accounts.email_verified_at, now()),
+        updated_at = now()
+      returning ${this.accountColumns}
+    `
+
+    const account = this.mapAccount(rows[0]!)
+    await recordAuditEvent(this.database, {
+      tenantId: input.tenant.id,
+      accountId: account.id,
+      eventType: 'account.invited',
+      ipAddress: input.ipAddress,
+    })
+    await this.requestPasswordReset({
+      tenant: input.tenant,
+      email: account.email,
+      ipAddress: input.ipAddress,
+    })
+    return true
+  }
+
   async resendVerification(input: {
     tenant: Tenant
     email: string

@@ -17,6 +17,7 @@ const clientInputSchema = z.object({
   postLogoutRedirectUris: z.array(z.string()).max(20).default([]),
   resourceUris: z.array(z.string()).max(20).default([]),
   isPublic: z.boolean().default(false),
+  skipConsent: z.boolean().default(false),
 })
 
 export interface Tenant {
@@ -24,6 +25,7 @@ export interface Tenant {
   slug: string
   name: string
   status: 'active' | 'disabled'
+  signupEnabled: boolean
   updatedAt: string
 }
 
@@ -40,6 +42,7 @@ export interface OidcClient {
   postLogoutRedirectUris: string[]
   resourceUris: string[]
   isPublic: boolean
+  skipConsent: boolean
   status: 'active' | 'disabled'
   updatedAt: string
 }
@@ -58,6 +61,7 @@ interface TenantBaseRow {
   slug: string
   name: string
   status: 'active' | 'disabled'
+  signup_enabled: boolean
   updated_at: string
 }
 
@@ -74,6 +78,7 @@ interface ClientRow {
   post_logout_redirect_uris: string[]
   resource_uris: string[]
   is_public: boolean
+  skip_consent: boolean
   status: 'active' | 'disabled'
   updated_at: string
 }
@@ -152,6 +157,16 @@ export class TenantService {
     return rows.length === 1
   }
 
+  async setSignupEnabled(slug: string, enabled: boolean): Promise<boolean> {
+    const rows = await this.database<TenantRow[]>`
+      update tenants set signup_enabled = ${enabled}, updated_at = now()
+      where slug = ${slug}
+      returning ${this.tenantColumns}
+    `
+
+    return rows.length === 1
+  }
+
   getSigningKeys(tenant: TenantWithSigningKey): NonNullable<Configuration['jwks']> {
     const plaintext = decryptSecret(tenant.signingKeyCiphertext, this.encryptionKey)
     return JSON.parse(plaintext) as NonNullable<Configuration['jwks']>
@@ -164,6 +179,7 @@ export class TenantService {
     postLogoutRedirectUris?: string[]
     resourceUris?: string[]
     isPublic?: boolean
+    skipConsent?: boolean
   }): Promise<ClientCreation | null> {
     const client = clientInputSchema.parse(input)
     client.redirectUris.forEach(assertValidHttpsUri)
@@ -183,11 +199,11 @@ export class TenantService {
     const rows = await this.database<ClientRow[]>`
       insert into clients (
         id, tenant_id, name, client_id, secret_ciphertext, redirect_uris,
-        post_logout_redirect_uris, resource_uris, is_public, status
+        post_logout_redirect_uris, resource_uris, is_public, skip_consent, status
       ) values (
         ${randomUUID()}, ${tenant.id}, ${client.name}, ${randomUUID()}, ${secretCiphertext},
         ${this.database.json(client.redirectUris)}, ${this.database.json(client.postLogoutRedirectUris)},
-        ${this.database.json(client.resourceUris)}, ${client.isPublic}, 'active'
+        ${this.database.json(client.resourceUris)}, ${client.isPublic}, ${client.skipConsent}, 'active'
       )
       returning ${this.clientColumns}
     `
@@ -221,6 +237,15 @@ export class TenantService {
         ? decryptSecret(row.secret_ciphertext, this.encryptionKey)
         : null,
     }))
+  }
+
+  async clientSkipsConsent(tenantId: string, clientId: string): Promise<boolean> {
+    const rows = await this.database<{ skip_consent: boolean }[]>`
+      select skip_consent from clients
+      where tenant_id = ${tenantId} and client_id = ${clientId} and status = 'active'
+    `
+
+    return rows[0]?.skip_consent ?? false
   }
 
   async getActiveClientVersion(tenantId: string): Promise<string> {
@@ -257,20 +282,20 @@ export class TenantService {
   }
 
   private get tenantColumns() {
-    return this.database`id, slug, name, status, updated_at::text as updated_at`
+    return this.database`id, slug, name, status, signup_enabled, updated_at::text as updated_at`
   }
 
   private get clientColumns() {
     return this.database`
       id, tenant_id, name, client_id, redirect_uris,
-      post_logout_redirect_uris, resource_uris, is_public, status, updated_at::text as updated_at
+      post_logout_redirect_uris, resource_uris, is_public, skip_consent, status, updated_at::text as updated_at
     `
   }
 
   private get clientColumnsWithSecret() {
     return this.database`
       id, tenant_id, name, client_id, secret_ciphertext, redirect_uris,
-      post_logout_redirect_uris, resource_uris, is_public, status, updated_at::text as updated_at
+      post_logout_redirect_uris, resource_uris, is_public, skip_consent, status, updated_at::text as updated_at
     `
   }
 
@@ -280,6 +305,7 @@ export class TenantService {
       slug: row.slug,
       name: row.name,
       status: row.status,
+      signupEnabled: row.signup_enabled,
       updatedAt: row.updated_at,
     }
   }
@@ -294,6 +320,7 @@ export class TenantService {
       postLogoutRedirectUris: row.post_logout_redirect_uris,
       resourceUris: row.resource_uris,
       isPublic: row.is_public,
+      skipConsent: row.skip_consent,
       status: row.status,
       updatedAt: row.updated_at,
     }

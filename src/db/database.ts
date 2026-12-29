@@ -162,4 +162,16 @@ const migrations = [
       create index audit_events_account_time on audit_events (tenant_id, account_id, created_at desc);
     `,
   },
+  {
+    version: '0002_tenant_signup_flag',
+    sql: `
+      alter table tenants add column signup_enabled boolean not null default true;
+    `,
+  },
+  {
+    version: '0003_client_skip_consent',
+    sql: `
+      alter table clients add column skip_consent boolean not null default false;
+    `,
+  },
 ] as const

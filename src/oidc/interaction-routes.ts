@@ -31,6 +31,7 @@ interface InteractionContext {
   tenant: Tenant
   details: Awaited<ReturnType<Provider['interactionDetails']>>
   clientName: string
+  skipConsent: boolean
 }
 
 export function registerInteractionRoutes(
@@ -51,6 +52,10 @@ export function registerInteractionRoutes(
       }
 
       if (context.details.prompt.name === 'consent') {
+        if (context.skipConsent) {
+          const resumeUrl = await grantConsent(context, request, reply)
+          return reply.redirect(resumeUrl, 303)
+        }
         return renderConsent(request, reply, context, config)
       }
 
@@ -106,37 +111,46 @@ export function registerInteractionRoutes(
         return renderInvalidCsrf(reply, context.tenant)
       }
 
-      const isNewGrant = !context.details.grantId
-      const grant = context.details.grantId
-        ? await context.provider.Grant.find(context.details.grantId)
-        : new context.provider.Grant({
-            accountId: context.details.session.accountId,
-            clientId: String(context.details.params.client_id),
-          })
-      if (!grant) {
-        return renderMessage(reply, 400, context.tenant.name, 'Invalid request', 'The existing authorization grant was not found.')
-      }
-
-      const requested = context.details.prompt.details as ConsentDetails
-      if (requested.missingOIDCScope) {
-        grant.addOIDCScope(requested.missingOIDCScope)
-      }
-      if (requested.missingOIDCClaims) {
-        grant.addOIDCClaims(requested.missingOIDCClaims)
-      }
-      for (const [resource, scopes] of Object.entries(requested.missingResourceScopes ?? {})) {
-        grant.addResourceScope(resource, scopes)
-      }
-
-      const grantId = await grant.save()
-      const resumeUrl = await context.provider.interactionResult(
-        request.raw,
-        reply.raw,
-        { consent: isNewGrant ? { grantId } : {} },
-        { mergeWithLastSubmission: true },
-      )
+      const resumeUrl = await grantConsent(context, request, reply)
       return reply.redirect(resumeUrl, 303)
     },
+  )
+}
+
+async function grantConsent(
+  context: InteractionContext,
+  request: FastifyRequest,
+  reply: FastifyReply,
+): Promise<string> {
+  const details = context.details
+  const isNewGrant = !details.grantId
+  const grant = details.grantId
+    ? await context.provider.Grant.find(details.grantId)
+    : new context.provider.Grant({
+        accountId: details.session!.accountId,
+        clientId: String(details.params.client_id),
+      })
+  if (!grant) {
+    throw new Error('The existing authorization grant was not found.')
+  }
+
+  const requested = details.prompt.details as ConsentDetails
+  if (requested.missingOIDCScope) {
+    grant.addOIDCScope(requested.missingOIDCScope)
+  }
+  if (requested.missingOIDCClaims) {
+    grant.addOIDCClaims(requested.missingOIDCClaims)
+  }
+  for (const [resource, scopes] of Object.entries(requested.missingResourceScopes ?? {})) {
+    grant.addResourceScope(resource, scopes)
+  }
+
+  const grantId = await grant.save()
+  return context.provider.interactionResult(
+    request.raw,
+    reply.raw,
+    { consent: isNewGrant ? { grantId } : {} },
+    { mergeWithLastSubmission: true },
   )
 }
 
@@ -159,8 +173,11 @@ async function loadInteraction(
   const clientId = String(details.params.client_id ?? '')
   const client = clientId ? await provider.Client.find(clientId) : undefined
   const clientName = client?.clientName ?? 'this application'
+  const skipConsent = clientId
+    ? await tenants.clientSkipsConsent(tenant.id, clientId)
+    : false
 
-  return { tenant, provider, details, clientName }
+  return { tenant, provider, details, clientName, skipConsent }
 }
 
 function renderLogin(

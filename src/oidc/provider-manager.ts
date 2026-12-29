@@ -74,6 +74,11 @@ export class OidcProviderManager {
       jwks: signingKeys,
       responseTypes: ['code'],
       scopes: ['openid', 'profile', 'email', 'offline_access', 'api'],
+      claims: {
+        openid: ['sub'],
+        email: ['email', 'email_verified'],
+        profile: [],
+      },
       pkce: {
         required: () => true,
       },

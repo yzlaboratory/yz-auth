@@ -187,4 +187,10 @@ const migrations = [
       alter table accounts add column locked_until timestamptz;
     `,
   },
+  {
+    version: '0006_email_action_url_base',
+    sql: `
+      alter table email_outbox add column action_url_base text;
+    `,
+  },
 ] as const

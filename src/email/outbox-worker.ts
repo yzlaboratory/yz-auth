@@ -9,6 +9,7 @@ interface OutboxRow {
   recipient: string
   kind: 'email_verification' | 'password_reset'
   interaction_uid: string | null
+  action_url_base: string | null
   attempts: number
   consumed_at: string | null
   expires_at: string
@@ -60,7 +61,8 @@ export class EmailOutboxWorker {
     const rows = await this.database<OutboxRow[]>`
       select
         email_outbox.id, email_outbox.token_id, email_outbox.recipient,
-        email_outbox.kind, email_outbox.interaction_uid, email_outbox.attempts,
+        email_outbox.kind, email_outbox.interaction_uid, email_outbox.action_url_base,
+        email_outbox.attempts,
         one_time_tokens.consumed_at::text as consumed_at,
         one_time_tokens.expires_at::text as expires_at,
         tenants.slug as tenant_slug, tenants.name as tenant_name
@@ -87,7 +89,9 @@ export class EmailOutboxWorker {
 
     const token = createOneTimeToken(email.token_id, this.tokenSigningKey)
     const actionPath = email.kind === 'email_verification' ? '/verify' : '/reset-password'
-    const actionUrl = new URL(`/t/${email.tenant_slug}${actionPath}`, this.publicBaseUrl)
+    const actionUrl = email.action_url_base
+      ? new URL(email.action_url_base)
+      : new URL(`/t/${email.tenant_slug}${actionPath}`, this.publicBaseUrl)
     actionUrl.searchParams.set('token', token)
     if (email.interaction_uid) {
       actionUrl.searchParams.set('interaction', email.interaction_uid)

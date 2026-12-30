@@ -10,9 +10,30 @@ interface TenantParams {
   slug: string
 }
 
-const inviteSchema = z.object({ email: z.email().max(254) })
+const actionUrlSchema = z
+  .string()
+  .url()
+  .max(500)
+  .refine((value) => {
+    const url = new URL(value)
+    return url.protocol === 'https:' || url.protocol === 'http:'
+  })
+  .optional()
+const inviteSchema = z.object({
+  email: z.email().max(254),
+  resetUrlBase: actionUrlSchema,
+})
 const loginSchema = z.object({
   email: z.email().max(254),
+  password: z.string().min(1).max(128),
+})
+const resetRequestSchema = z.object({
+  email: z.email().max(254),
+  resetUrlBase: actionUrlSchema,
+})
+const resetValidateSchema = z.object({ token: z.string().min(32).max(200) })
+const resetConsumeSchema = z.object({
+  token: z.string().min(32).max(200),
   password: z.string().min(1).max(128),
 })
 
@@ -48,6 +69,7 @@ export function registerInternalRoutes(
         tenant,
         email: body.email,
         ipAddress: clientIp(request),
+        resetUrlBase: body.resetUrlBase ?? null,
       })
       return reply.code(201).send({ ok: true })
     },
@@ -68,6 +90,68 @@ export function registerInternalRoutes(
         ipAddress: clientIp(request),
       })
       return reply.code(200).send({ ok: true })
+    },
+  )
+
+  app.post<{ Params: TenantParams }>(
+    '/internal/t/:slug/password-reset',
+    { config: { rateLimit } },
+    async (request, reply) => {
+      const tenant = await authorizeTenant(request, reply, tenants, config.internalApiToken)
+      if (!tenant) return reply
+      const body = parseBody(resetRequestSchema, request, reply)
+      if (!body) return reply
+
+      await accounts.requestPasswordReset({
+        tenant,
+        email: body.email,
+        ipAddress: clientIp(request),
+        resetUrlBase: body.resetUrlBase ?? null,
+      })
+      return reply.code(200).send({ ok: true })
+    },
+  )
+
+  app.post<{ Params: TenantParams }>(
+    '/internal/t/:slug/password-reset/validate',
+    { config: { rateLimit } },
+    async (request, reply) => {
+      const tenant = await authorizeTenant(request, reply, tenants, config.internalApiToken)
+      if (!tenant) return reply
+      const body = parseBody(resetValidateSchema, request, reply)
+      if (!body) return reply
+
+      const valid = await accounts.isPasswordResetTokenValid(tenant, body.token)
+      return reply.code(200).send({ valid })
+    },
+  )
+
+  app.post<{ Params: TenantParams }>(
+    '/internal/t/:slug/password-reset/consume',
+    { config: { rateLimit } },
+    async (request, reply) => {
+      const tenant = await authorizeTenant(request, reply, tenants, config.internalApiToken)
+      if (!tenant) return reply
+      const body = parseBody(resetConsumeSchema, request, reply)
+      if (!body) return reply
+
+      try {
+        const reset = await accounts.resetPassword({
+          tenant,
+          token: body.token,
+          password: body.password,
+          ipAddress: clientIp(request),
+        })
+        if (!reset) {
+          return reply.code(400).send({ error: 'invalid_token' })
+        }
+        return reply.code(200).send({ ok: true })
+      } catch (error) {
+        if (error instanceof z.ZodError) {
+          return reply.code(400).send({ error: 'password_policy' })
+        }
+        throw error
+      }
     },
   )
 

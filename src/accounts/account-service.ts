@@ -121,6 +121,7 @@ export class AccountService {
     tenant: Tenant
     email: string
     ipAddress: string | null
+    resetUrlBase?: string | null
   }): Promise<boolean> {
     const email = emailSchema.parse(input.email)
     const normalizedEmail = normalizeEmail(email)
@@ -157,6 +158,7 @@ export class AccountService {
       tenant: input.tenant,
       email: account.email,
       ipAddress: input.ipAddress,
+      resetUrlBase: input.resetUrlBase ?? null,
     })
     return true
   }
@@ -368,6 +370,7 @@ export class AccountService {
     tenant: Tenant
     email: string
     ipAddress: string | null
+    resetUrlBase?: string | null
   }): Promise<void> {
     const email = emailSchema.parse(input.email)
     const account = await this.findAccountByEmail(input.tenant.id, normalizeEmail(email))
@@ -394,6 +397,7 @@ export class AccountService {
         recipient: account.email,
         kind: 'password_reset',
         interactionUid: null,
+        actionUrlBase: input.resetUrlBase ?? null,
       })
       await recordAuditEvent(transaction, {
         tenantId: account.tenantId,

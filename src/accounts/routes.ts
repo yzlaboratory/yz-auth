@@ -1,8 +1,8 @@
-import type { FastifyInstance, FastifyReply } from 'fastify'
+import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify'
 import { z } from 'zod'
 import type { AppConfig } from '../config.js'
 import { required } from '../required.js'
-import type { TenantService } from '../tenants/tenant-service.js'
+import type { Tenant, TenantService } from '../tenants/tenant-service.js'
 import { hasValidCsrfToken, issueCsrfToken } from '../web/csrf.js'
 import { sensitiveRateLimit } from '../web/rate-limit.js'
 import { renderInvalidCsrf, renderMessage } from '../web/responses.js'
@@ -97,14 +97,12 @@ export function registerAccountRoutes(
       const tenant = await requireActiveTenant(request, reply, tenants)
       if (!tenant) return
 
-      return reply.viewAsync('email-request.ejs', {
+      return renderEmailRequestForm(request, reply, config, tenant, {
         title: 'Resend verification',
-        tenantName: tenant.name,
         instructions: 'Enter your account email to request a new verification link.',
-        action: `/t/${tenant.slug}/resend-verification`,
+        path: 'resend-verification',
         buttonText: 'Resend verification',
         interactionUid: interactionUid(request.query.interaction),
-        csrfToken: issueCsrfToken(request, reply, config.environment === 'production'),
       })
     },
   )
@@ -112,24 +110,17 @@ export function registerAccountRoutes(
   app.post<{ Params: TenantParams; Body: EmailBody }>(
     '/t/:slug/resend-verification',
     { config: { rateLimit: sensitiveRateLimit } },
-    async (request, reply) => {
-      const tenant = await requireActiveTenant(request, reply, tenants)
-      if (!tenant) return
-      if (!hasValidCsrfToken(request, request.body._csrf)) {
-        return renderInvalidCsrf(reply, tenant)
-      }
-
-      const startedAt = performance.now()
-      await accounts.resendVerification({
+    async (request, reply) => runThrottledEmailRequest(
+      request,
+      reply,
+      tenants,
+      (tenant) => accounts.resendVerification({
         tenant,
         email: required(request.body.email, 'email'),
         interactionUid: interactionUid(request.body.interaction),
         ipAddress: request.ip,
-      })
-      await ensureMinimumDuration(startedAt, 300)
-
-      return renderCheckYourInbox(reply, tenant.name)
-    },
+      }),
+    ),
   )
 
   app.get<{ Params: TenantParams; Querystring: InteractionQuery }>(
@@ -161,14 +152,12 @@ export function registerAccountRoutes(
       const tenant = await requireActiveTenant(request, reply, tenants)
       if (!tenant) return
 
-      return reply.viewAsync('email-request.ejs', {
+      return renderEmailRequestForm(request, reply, config, tenant, {
         title: 'Reset your password',
-        tenantName: tenant.name,
         instructions: 'Enter your account email. If it is registered, a reset link will be sent.',
-        action: `/t/${tenant.slug}/forgot-password`,
+        path: 'forgot-password',
         buttonText: 'Send reset link',
         interactionUid: '',
-        csrfToken: issueCsrfToken(request, reply, config.environment === 'production'),
       })
     },
   )
@@ -176,23 +165,16 @@ export function registerAccountRoutes(
   app.post<{ Params: TenantParams; Body: EmailBody }>(
     '/t/:slug/forgot-password',
     { config: { rateLimit: sensitiveRateLimit } },
-    async (request, reply) => {
-      const tenant = await requireActiveTenant(request, reply, tenants)
-      if (!tenant) return
-      if (!hasValidCsrfToken(request, request.body._csrf)) {
-        return renderInvalidCsrf(reply, tenant)
-      }
-
-      const startedAt = performance.now()
-      await accounts.requestPasswordReset({
+    async (request, reply) => runThrottledEmailRequest(
+      request,
+      reply,
+      tenants,
+      (tenant) => accounts.requestPasswordReset({
         tenant,
         email: required(request.body.email, 'email'),
         ipAddress: request.ip,
-      })
-      await ensureMinimumDuration(startedAt, 300)
-
-      return renderCheckYourInbox(reply, tenant.name)
-    },
+      }),
+    ),
   )
 
   app.get<{ Params: TenantParams; Querystring: InteractionQuery }>(
@@ -253,6 +235,49 @@ export function registerAccountRoutes(
       return renderMessage(reply, 200, tenant.name, 'Password reset', 'Your password has been changed. Existing sessions have been revoked; you can now log in again.')
     },
   )
+}
+
+function renderEmailRequestForm(
+  request: FastifyRequest,
+  reply: FastifyReply,
+  config: AppConfig,
+  tenant: Tenant,
+  options: {
+    title: string
+    instructions: string
+    path: 'resend-verification' | 'forgot-password'
+    buttonText: string
+    interactionUid: string
+  },
+): Promise<string> {
+  return reply.viewAsync('email-request.ejs', {
+    title: options.title,
+    tenantName: tenant.name,
+    instructions: options.instructions,
+    action: `/t/${tenant.slug}/${options.path}`,
+    buttonText: options.buttonText,
+    interactionUid: options.interactionUid,
+    csrfToken: issueCsrfToken(request, reply, config.environment === 'production'),
+  })
+}
+
+async function runThrottledEmailRequest(
+  request: FastifyRequest<{ Params: TenantParams; Body: EmailBody }>,
+  reply: FastifyReply,
+  tenants: TenantService,
+  action: (tenant: Tenant) => Promise<void>,
+): Promise<string | undefined> {
+  const tenant = await requireActiveTenant(request, reply, tenants)
+  if (!tenant) return
+  if (!hasValidCsrfToken(request, request.body._csrf)) {
+    return renderInvalidCsrf(reply, tenant)
+  }
+
+  const startedAt = performance.now()
+  await action(tenant)
+  await ensureMinimumDuration(startedAt, 300)
+
+  return renderCheckYourInbox(reply, tenant.name)
 }
 
 function validationMessage(error: z.ZodError): string {

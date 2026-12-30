@@ -116,3 +116,59 @@ test('internal routes forward client IP and enforce rate limits', async () => {
   assert.ok(calls.every((entry) => (entry.input as { ipAddress?: string }).ipAddress === '198.51.100.10' || (entry.input as { ipAddress?: string }).ipAddress === '198.51.100.11'))
   await server.close()
 })
+
+test('internal routes provision and disable accounts with the tenant token', async () => {
+  const { server, calls } = await buildServer()
+  const token = deriveTenantToken(masterToken, 'gameday')
+  const headers = {
+    authorization: `Bearer ${token}`,
+    'x-yz-client-ip': '198.51.100.20',
+  }
+
+  const invited = await server.inject({
+    method: 'POST',
+    url: '/internal/t/gameday/accounts',
+    headers,
+    payload: { email: 'new@example.org' },
+  })
+  assert.equal(invited.statusCode, 201)
+
+  const invalid = await server.inject({
+    method: 'POST',
+    url: '/internal/t/gameday/accounts',
+    headers,
+    payload: { email: 'not-an-email' },
+  })
+  assert.equal(invalid.statusCode, 400)
+
+  const disabled = await server.inject({
+    method: 'POST',
+    url: '/internal/t/gameday/accounts/disable',
+    headers,
+    payload: { email: 'new@example.org' },
+  })
+  assert.equal(disabled.statusCode, 200)
+  assert.deepEqual(calls.map((entry) => entry.method), ['invite', 'disable'])
+  assert.ok(calls.every((entry) => (entry.input as { ipAddress?: string }).ipAddress === '198.51.100.20'))
+  await server.close()
+})
+
+test('unauthenticated callers cannot bypass internal rate limits with a spoofed client IP', async () => {
+  const { server } = await buildServer()
+  const request = (ip: string) => server.inject({
+    method: 'POST',
+    url: '/internal/t/gameday/authenticate',
+    remoteAddress: '10.0.0.1',
+    headers: {
+      authorization: 'Bearer invalid-token',
+      'x-yz-client-ip': ip,
+    },
+    payload: { email: 'user@example.org', password: 'secret' },
+  })
+
+  for (let attempt = 0; attempt < 10; attempt += 1) {
+    assert.equal((await request(`198.51.100.${attempt + 1}`)).statusCode, 401)
+  }
+  assert.equal((await request('198.51.100.200')).statusCode, 429)
+  await server.close()
+})

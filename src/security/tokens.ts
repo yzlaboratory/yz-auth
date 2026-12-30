@@ -1,7 +1,9 @@
 import { createHash, createHmac } from 'node:crypto'
+import { deriveSubkey } from './secret-cipher.js'
 
 export function createOneTimeToken(identifier: string, signingKey: Buffer): string {
-  const signature = createHmac('sha256', signingKey)
+  const key = deriveSubkey(signingKey, 'one-time-token')
+  const signature = createHmac('sha256', key)
     .update('yz-auth-one-time-token-v1')
     .update(identifier)
     .digest('base64url')

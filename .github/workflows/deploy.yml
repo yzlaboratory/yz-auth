@@ -13,8 +13,13 @@ permissions:
 
 jobs:
   deploy:
-    if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success'
-    uses: yzlaboratory/yz-infra/.github/workflows/deploy.yml@main
+    if: >
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.workflow_run.conclusion == 'success' &&
+       github.event.workflow_run.event == 'workflow_run' &&
+       github.event.workflow_run.head_repository.full_name == github.repository &&
+       github.event.workflow_run.head_branch == 'main')
+    uses: yzlaboratory/yz-infra/.github/workflows/deploy.yml@e0268f532b6cadc8f3207a1c43484f52c978cc53
     with:
       app_name: yz-auth
       image: ghcr.io/yzlaboratory/yz-auth

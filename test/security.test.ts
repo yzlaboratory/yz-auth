@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { createCipheriv, randomBytes } from 'node:crypto'
 import test from 'node:test'
 import { normalizeEmail } from '../src/accounts/email.js'
 import { hashPassword, verifyPassword } from '../src/security/passwords.js'
@@ -18,12 +19,28 @@ test('secret encryption round trips and detects tampering', () => {
   const encrypted = encryptSecret('private signing key', key)
 
   assert.notEqual(encrypted, 'private signing key')
+  assert.match(encrypted, /^v2\./)
   assert.equal(decryptSecret(encrypted, key), 'private signing key')
 
   const parts = encrypted.split('.')
   const payload = parts[3]!
   parts[3] = `${payload[0] === 'A' ? 'B' : 'A'}${payload.slice(1)}`
   assert.throws(() => decryptSecret(parts.join('.'), key))
+})
+
+test('legacy v1 secrets remain readable with the master key', () => {
+  const key = Buffer.alloc(32, 7)
+  const initializationVector = randomBytes(12)
+  const cipher = createCipheriv('aes-256-gcm', key, initializationVector)
+  const encrypted = Buffer.concat([cipher.update('legacy secret', 'utf8'), cipher.final()])
+  const legacy = [
+    'v1',
+    initializationVector.toString('base64url'),
+    cipher.getAuthTag().toString('base64url'),
+    encrypted.toString('base64url'),
+  ].join('.')
+
+  assert.equal(decryptSecret(legacy, key), 'legacy secret')
 })
 
 test('one-time tokens can be reconstructed without storing their raw values', () => {

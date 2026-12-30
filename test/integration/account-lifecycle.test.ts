@@ -107,6 +107,67 @@ test('signup, verification, recovery, and revocation enforce the account lifecyc
   })).status, 'success')
 })
 
+test('login lockout is not extended by attempts during the lock and resets after expiry', async () => {
+  const { tenants, accounts, database } = context!
+  const tenant = await tenants.createTenant({ slug: 'lockout', name: 'Lockout' })
+  await accounts.signUp({
+    tenant,
+    email: 'locked@example.com',
+    password: 'initial-password',
+    interactionUid: null,
+    ipAddress: null,
+  })
+  await deliverNextEmail(context!)
+  const verificationToken = extractSecurityToken(context!.mailSender.messages[0]!.textBody, 'verify')
+  await accounts.verifyEmail({ tenant, token: verificationToken, ipAddress: null })
+
+  for (let attempt = 0; attempt < 5; attempt += 1) {
+    assert.equal((await accounts.authenticate({
+      tenant,
+      email: 'locked@example.com',
+      password: 'wrong-password',
+      ipAddress: null,
+    })).status, 'invalid')
+  }
+
+  const [locked] = await database<{ failed_login_attempts: number; locked_until: string }[]>`
+    select failed_login_attempts, extract(epoch from locked_until)::text as locked_until
+    from accounts where normalized_email = 'locked@example.com'
+  `
+  assert.equal(locked!.failed_login_attempts, 5)
+  assert.ok(Number(locked!.locked_until) > Date.now() / 1000)
+
+  const lockedAgain = await accounts.authenticate({
+    tenant,
+    email: 'locked@example.com',
+    password: 'initial-password',
+    ipAddress: null,
+  })
+  assert.equal(lockedAgain.status, 'invalid')
+  const [stillLocked] = await database<{ locked_until: string }[]>`
+    select extract(epoch from locked_until)::text as locked_until
+    from accounts where normalized_email = 'locked@example.com'
+  `
+  assert.equal(stillLocked!.locked_until, locked!.locked_until)
+
+  await database`
+    update accounts set locked_until = now() - interval '1 second'
+    where normalized_email = 'locked@example.com'
+  `
+  assert.equal((await accounts.authenticate({
+    tenant,
+    email: 'locked@example.com',
+    password: 'wrong-password',
+    ipAddress: null,
+  })).status, 'invalid')
+  const [afterExpiry] = await database<{ failed_login_attempts: number; locked_until: string | null }[]>`
+    select failed_login_attempts, locked_until::text as locked_until
+    from accounts where normalized_email = 'locked@example.com'
+  `
+  assert.equal(afterExpiry!.failed_login_attempts, 1)
+  assert.equal(afterExpiry!.locked_until, null)
+})
+
 test('the same email remains isolated across tenants', async () => {
   const { tenants, accounts, database } = context!
   const first = await tenants.createTenant({ slug: 'first', name: 'First' })

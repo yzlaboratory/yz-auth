@@ -102,7 +102,7 @@ async function setTenantSignup(enabled: boolean): Promise<void> {
 
 async function disableAccount(): Promise<void> {
   const tenant = await tenants.getTenant(required(values.tenant, '--tenant'))
-  if (!tenant || tenant.status !== 'active') {
+  if (tenant?.status !== 'active') {
     print({ disabled: false })
     process.exitCode = 1
     return

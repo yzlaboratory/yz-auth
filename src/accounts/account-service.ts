@@ -12,6 +12,8 @@ const emailSchema = z.email().max(254)
 const loginInputSchema = z.object({ email: emailSchema, password: z.string().min(1).max(128) })
 const verificationLifetimeMs = 24 * 60 * 60 * 1000
 const passwordResetLifetimeMs = 60 * 60 * 1000
+const maxFailedLoginAttempts = 5
+const loginLockoutMs = 15 * 60 * 1000
 
 export interface Account {
   id: string
@@ -159,7 +161,7 @@ export class AccountService {
     return true
   }
 
-  async disableAccount(input: {
+  disableAccount(input: {
     tenant: Tenant
     email: string
     ipAddress: string | null
@@ -303,17 +305,29 @@ export class AccountService {
     }
 
     const isValid = await verifyPassword(password, account.passwordHash)
-    const isLocked = Boolean(
-      account.lockedUntil && new Date(account.lockedUntil).getTime() > Date.now(),
-    )
-    if (!isValid || account.status !== 'active' || isLocked) {
-      const attempts = account.failedLoginAttempts + 1
-      const lockedUntil = attempts >= 5
-        ? new Date(Date.now() + 15 * 60 * 1000)
+    const now = Date.now()
+    const lockedUntil = account.lockedUntil ? new Date(account.lockedUntil).getTime() : null
+    const isLocked = lockedUntil !== null && lockedUntil > now
+
+    if (account.status !== 'active' || isLocked) {
+      await recordAuditEvent(this.database, {
+        tenantId: account.tenantId,
+        accountId: account.id,
+        eventType: 'account.login_failed',
+        ipAddress: input.ipAddress,
+      })
+      return { status: 'invalid' }
+    }
+
+    if (!isValid) {
+      const previousAttempts = lockedUntil === null ? account.failedLoginAttempts : 0
+      const attempts = previousAttempts + 1
+      const nextLockedUntil = attempts >= maxFailedLoginAttempts
+        ? new Date(now + loginLockoutMs)
         : null
       await this.database`
         update accounts
-        set failed_login_attempts = ${attempts}, locked_until = ${lockedUntil}, updated_at = now()
+        set failed_login_attempts = ${attempts}, locked_until = ${nextLockedUntil}, updated_at = now()
         where tenant_id = ${account.tenantId} and id = ${account.id}
       `
       await recordAuditEvent(this.database, {

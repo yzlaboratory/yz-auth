@@ -1,8 +1,8 @@
 import { createHmac, timingSafeEqual } from 'node:crypto'
-import type { FastifyInstance, FastifyRequest } from 'fastify'
+import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify'
 import { z } from 'zod'
 import type { AppConfig } from '../config.js'
-import type { TenantService } from '../tenants/tenant-service.js'
+import type { Tenant, TenantService } from '../tenants/tenant-service.js'
 import { clientIp, sensitiveRateLimit } from '../web/rate-limit.js'
 import type { AccountService } from './account-service.js'
 
@@ -28,28 +28,25 @@ export function registerInternalRoutes(
   tenants: TenantService,
   config: AppConfig,
 ): void {
+  const rateLimit = {
+    max: sensitiveRateLimit.max,
+    timeWindow: sensitiveRateLimit.timeWindow,
+    keyGenerator: (request: FastifyRequest) =>
+      internalRateLimitKey(request, config.internalApiToken),
+  }
+
   app.post<{ Params: TenantParams }>(
     '/internal/t/:slug/accounts',
-    { config: { rateLimit: sensitiveRateLimit } },
+    { config: { rateLimit } },
     async (request, reply) => {
-      const masterToken = config.internalApiToken
-      if (!masterToken || !isAuthorized(request, masterToken, request.params.slug)) {
-        return reply.code(401).send({ error: 'unauthorized' })
-      }
-
-      const tenant = await tenants.getTenant(request.params.slug)
-      if (!tenant || tenant.status !== 'active') {
-        return reply.code(404).send({ error: 'tenant_not_found' })
-      }
-
-      const parsed = inviteSchema.safeParse(request.body)
-      if (!parsed.success) {
-        return reply.code(400).send({ error: 'invalid_request' })
-      }
+      const tenant = await authorizeTenant(request, reply, tenants, config.internalApiToken)
+      if (!tenant) return reply
+      const body = parseBody(inviteSchema, request, reply)
+      if (!body) return reply
 
       await accounts.createInvitedAccount({
         tenant,
-        email: parsed.data.email,
+        email: body.email,
         ipAddress: clientIp(request),
       })
       return reply.code(201).send({ ok: true })
@@ -58,26 +55,16 @@ export function registerInternalRoutes(
 
   app.post<{ Params: TenantParams }>(
     '/internal/t/:slug/accounts/disable',
-    { config: { rateLimit: sensitiveRateLimit } },
+    { config: { rateLimit } },
     async (request, reply) => {
-      const masterToken = config.internalApiToken
-      if (!masterToken || !isAuthorized(request, masterToken, request.params.slug)) {
-        return reply.code(401).send({ error: 'unauthorized' })
-      }
-
-      const tenant = await tenants.getTenant(request.params.slug)
-      if (!tenant || tenant.status !== 'active') {
-        return reply.code(404).send({ error: 'tenant_not_found' })
-      }
-
-      const parsed = inviteSchema.safeParse(request.body)
-      if (!parsed.success) {
-        return reply.code(400).send({ error: 'invalid_request' })
-      }
+      const tenant = await authorizeTenant(request, reply, tenants, config.internalApiToken)
+      if (!tenant) return reply
+      const body = parseBody(inviteSchema, request, reply)
+      if (!body) return reply
 
       await accounts.disableAccount({
         tenant,
-        email: parsed.data.email,
+        email: body.email,
         ipAddress: clientIp(request),
       })
       return reply.code(200).send({ ok: true })
@@ -86,27 +73,17 @@ export function registerInternalRoutes(
 
   app.post<{ Params: TenantParams }>(
     '/internal/t/:slug/authenticate',
-    { config: { rateLimit: sensitiveRateLimit } },
+    { config: { rateLimit } },
     async (request, reply) => {
-      const masterToken = config.internalApiToken
-      if (!masterToken || !isAuthorized(request, masterToken, request.params.slug)) {
-        return reply.code(401).send({ error: 'unauthorized' })
-      }
-
-      const tenant = await tenants.getTenant(request.params.slug)
-      if (!tenant || tenant.status !== 'active') {
-        return reply.code(404).send({ error: 'tenant_not_found' })
-      }
-
-      const parsed = loginSchema.safeParse(request.body)
-      if (!parsed.success) {
-        return reply.code(400).send({ error: 'invalid_request' })
-      }
+      const tenant = await authorizeTenant(request, reply, tenants, config.internalApiToken)
+      if (!tenant) return reply
+      const body = parseBody(loginSchema, request, reply)
+      if (!body) return reply
 
       const result = await accounts.authenticate({
         tenant,
-        email: parsed.data.email,
-        password: parsed.data.password,
+        email: body.email,
+        password: body.password,
         ipAddress: clientIp(request),
       })
       if (result.status === 'success') {
@@ -121,6 +98,53 @@ export function registerInternalRoutes(
       return reply.code(401).send({ error: 'invalid_credentials' })
     },
   )
+}
+
+async function authorizeTenant(
+  request: FastifyRequest,
+  reply: FastifyReply,
+  tenants: TenantService,
+  masterToken: string | undefined,
+): Promise<Tenant | null> {
+  const { slug } = request.params as TenantParams
+  if (!masterToken || !isAuthorized(request, masterToken, slug)) {
+    reply.code(401).send({ error: 'unauthorized' })
+    return null
+  }
+
+  const tenant = await tenants.getTenant(slug)
+  if (tenant?.status !== 'active') {
+    reply.code(404).send({ error: 'tenant_not_found' })
+    return null
+  }
+
+  return tenant
+}
+
+function parseBody<T>(
+  schema: z.ZodType<T>,
+  request: FastifyRequest,
+  reply: FastifyReply,
+): T | null {
+  const parsed = schema.safeParse(request.body)
+  if (!parsed.success) {
+    reply.code(400).send({ error: 'invalid_request' })
+    return null
+  }
+
+  return parsed.data
+}
+
+function internalRateLimitKey(
+  request: FastifyRequest,
+  masterToken: string | undefined,
+): string {
+  const parameters = request.params as { slug?: string }
+  const slug = parameters.slug ?? ''
+  const authenticated = masterToken !== undefined && masterToken !== ''
+    && isAuthorized(request, masterToken, slug)
+  const address = authenticated ? clientIp(request) : request.ip
+  return `${request.routeOptions.url}:${slug}:${address}`
 }
 
 function isAuthorized(

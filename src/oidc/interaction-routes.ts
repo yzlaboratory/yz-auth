@@ -128,7 +128,7 @@ async function grantConsent(
     ? await context.provider.Grant.find(details.grantId)
     : new context.provider.Grant({
         accountId: details.session!.accountId,
-        clientId: String(details.params.client_id),
+        clientId: stringParam(details.params.client_id),
       })
   if (!grant) {
     throw new Error('The existing authorization grant was not found.')
@@ -170,7 +170,7 @@ async function loadInteraction(
   }
 
   const details = await provider.interactionDetails(request.raw, reply.raw)
-  const clientId = String(details.params.client_id ?? '')
+  const clientId = stringParam(details.params.client_id)
   const client = clientId ? await provider.Client.find(clientId) : undefined
   const clientName = client?.clientName ?? 'this application'
   const skipConsent = clientId
@@ -199,6 +199,10 @@ function renderLogin(
   })
 }
 
+function stringParam(value: unknown, fallback = ''): string {
+  return typeof value === 'string' ? value : fallback
+}
+
 function renderConsent(
   request: FastifyRequest,
   reply: FastifyReply,
@@ -206,7 +210,7 @@ function renderConsent(
   config: AppConfig,
 ): Promise<string> {
   const requested = context.details.prompt.details as ConsentDetails
-  const scopes = requested.missingOIDCScope ?? String(context.details.params.scope ?? 'openid').split(' ')
+  const scopes = requested.missingOIDCScope ?? stringParam(context.details.params.scope, 'openid').split(' ')
 
   return reply.viewAsync('consent.ejs', {
     tenantName: context.tenant.name,

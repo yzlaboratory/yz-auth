@@ -102,6 +102,7 @@ Login and consent pages are entered through the OIDC authorization flow.
 ```sh
 npm run check
 npm test
+npm run test:coverage
 npm audit
 ```
 
@@ -112,11 +113,22 @@ docker compose -f compose.dev.yaml up -d postgres
 TEST_DATABASE_URL=postgres://yz_auth:yz_auth@localhost:5432/yz_auth npm run test:integration
 ```
 
-**The integration suite truncates its configured database. Never point `TEST_DATABASE_URL` at a database containing data you need.**
+**The integration suite truncates its configured database. Never point `TEST_DATABASE_URL` at a database containing data you need.** CI runs `npm run test:coverage:all` against its disposable PostgreSQL service and uploads `coverage/lcov.info` for SonarQube.
 
 ## Container images
 
-Every successful CI run on `main` builds and publishes the application image to GitHub Container Registry as `ghcr.io/<owner>/yz-auth`, tagged `latest`, `main`, and `sha-<commit>`. Pull requests build the same image without pushing it. Set the `DOCKER_PLATFORMS` repository variable to change the target platforms; the default is `linux/amd64`.
+Every successful CI run on `main` builds and publishes the application image to GitHub Container Registry as `ghcr.io/<owner>/yz-auth`, tagged `latest`, `main`, and `sha-<commit>`. Pull requests build the same image without pushing it. The `Docker` workflow only publishes images from trusted `push` runs on this repository's `main` branch (or a manual dispatch); fork pull requests are built with a read-only token and never receive registry credentials. Set the `DOCKER_PLATFORMS` repository variable to change the target platforms; the default is `linux/amd64`.
+
+## SonarQube Cloud
+
+The `CI` workflow runs unit and PostgreSQL integration tests with LCOV coverage, then a `sonar` job scans the repository with `sonar.qualitygate.wait=true`. Only when the whole `CI` workflow succeeds does `Docker` publish an image and `Deploy` roll it out, so the quality gate blocks both.
+
+SonarQube Cloud setup for this public repository:
+
+1. Import `yzlaboratory/yz-auth` into the `yzlaboratory` SonarQube Cloud organization (free plan for public repositories). The default project key is `yzlaboratory_yz-auth`; update `sonar.projectKey` / `sonar.organization` in `sonar-project.properties` if yours differs.
+2. Disable **Automatic Analysis** in the SonarQube Cloud project settings, since CI runs the analysis.
+3. Add a `SONAR_TOKEN` repository secret (GitHub → Settings → Secrets and variables → Actions). The `sonar` job fails on pushes to `main` when the secret is missing, so deploys only run after a green SonarQube gate; pull requests from forks without secrets skip the scan.
+4. The scan always waits for the SonarQube Cloud quality gate (`sonar.qualitygate.wait=true`); no repository variable override is needed.
 
 ## Production
 

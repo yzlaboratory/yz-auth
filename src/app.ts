@@ -136,11 +136,12 @@ export async function buildApp(
     })
   })
 
-  await server.register(async (oidc) => {
-    oidc.addContentTypeParser('application/x-www-form-urlencoded', (_request, _payload, done) => {
-      done(null, undefined)
+  await server.register((oidc, _options, done) => {
+    oidc.addContentTypeParser('application/x-www-form-urlencoded', (_request, _payload, next) => {
+      next(null, undefined)
     })
     registerOidcRoutes(oidc, providers)
+    done()
   })
 
   server.addHook('onReady', () => {

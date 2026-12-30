@@ -29,6 +29,14 @@ resource "porkbun_dns_record" "ses_mail_from_spf" {
   ttl       = 600
 }
 
+resource "porkbun_dns_record" "from_domain_spf" {
+  domain    = var.dns_zone
+  subdomain = var.mail_subdomain
+  type      = "TXT"
+  content   = "v=spf1 include:amazonses.com ~all"
+  ttl       = 600
+}
+
 resource "porkbun_dns_record" "dmarc" {
   domain    = var.dns_zone
   subdomain = "_dmarc.${var.mail_subdomain}"

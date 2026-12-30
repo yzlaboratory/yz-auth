@@ -24,5 +24,5 @@ variable "dkim_hosted_zone" {
 variable "dmarc_value" {
   description = "DMARC TXT value for the SES mail subdomain."
   type        = string
-  default     = "v=DMARC1; p=quarantine"
+  default     = "v=DMARC1; p=none"
 }

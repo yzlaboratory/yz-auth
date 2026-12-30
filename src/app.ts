@@ -6,6 +6,7 @@ import rateLimit from '@fastify/rate-limit'
 import view from '@fastify/view'
 import ejs from 'ejs'
 import Fastify, { type FastifyInstance } from 'fastify'
+import { context, trace } from '@opentelemetry/api'
 import { ZodError } from 'zod'
 import { registerAccountRoutes } from './accounts/routes.js'
 import { registerInternalRoutes } from './accounts/internal-routes.js'
@@ -20,6 +21,7 @@ import { purgeExpiredOidcModels } from './oidc/postgres-adapter.js'
 import { OidcProviderManager } from './oidc/provider-manager.js'
 import { registerOidcRoutes } from './oidc/routes.js'
 import { TenantService } from './tenants/tenant-service.js'
+import { observeHttpRequest } from './metrics.js'
 import { renderMessage } from './web/responses.js'
 import { authenticationStyles } from './web/styles.js'
 
@@ -53,12 +55,29 @@ export async function buildApp(
         ],
         censor: '[redacted]',
       },
+      mixin(): Record<string, string> {
+        const span = trace.getSpan(context.active())
+        if (!span) {
+          return {}
+        }
+        const spanContext = span.spanContext()
+        return { trace_id: spanContext.traceId, span_id: spanContext.spanId }
+      },
     },
     trustProxy: config.trustProxy
       ? (_address: string, hop: number) => hop === 0
       : false,
     bodyLimit: 16 * 1024,
   })
+  server.addHook('onResponse', async (request, reply) => {
+    observeHttpRequest(
+      request.method,
+      request.routeOptions.url || 'unmatched',
+      reply.statusCode,
+      reply.elapsedTime / 1000,
+    )
+  })
+
   const outboxWorker = new EmailOutboxWorker(
     database,
     mailSender,

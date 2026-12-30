@@ -14,5 +14,5 @@ RUN npm ci --omit=dev --ignore-scripts && npm cache clean --force
 COPY --from=build /app/dist ./dist
 COPY src/web/views ./src/web/views
 USER node
-EXPOSE 3000
-CMD ["node", "--import", "./dist/preload.js", "dist/server.js"]
+EXPOSE 3000 9464
+CMD ["node", "--experimental-loader=@opentelemetry/instrumentation/hook.mjs", "--import", "./dist/telemetry.js", "--import", "./dist/preload.js", "dist/server.js"]

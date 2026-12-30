@@ -9,6 +9,9 @@ services:
     environment:
       NODE_ENV: production
       TRUST_PROXY: "true"
+      OTEL_SERVICE_NAME: yz-auth
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://alloy:4318
+      METRICS_PORT: "9464"
     depends_on:
       migrate:
         condition: service_completed_successfully
@@ -16,6 +19,7 @@ services:
       - aws_credentials
     expose:
       - "3000"
+      - "9464"
     networks:
       - default
       - proxy

@@ -64,6 +64,7 @@ npm run cli -- tenants disable --slug acme
 npm run cli -- tenants disable-signup --slug acme
 npm run cli -- tenants enable-signup --slug acme
 npm run cli -- accounts disable --tenant acme --email person@example.com
+npm run cli -- tenants set-revocation-webhook --slug acme --url https://app.example.com/api/auth/revocations
 npm run cli -- clients list --tenant acme
 npm run cli -- clients disable --tenant acme --client-id <client-id>
 npm run cli -- clients rotate-secret --tenant acme --client-id <client-id>

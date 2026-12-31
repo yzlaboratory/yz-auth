@@ -7,6 +7,7 @@ import { hashPassword, passwordSchema, verifyPassword } from '../security/passwo
 import { createOneTimeToken, hashBearerToken } from '../security/tokens.js'
 import type { Tenant } from '../tenants/tenant-service.js'
 import { normalizeEmail } from './email.js'
+import type { RevocationNotifierLike } from './revocation-notifier.js'
 
 const emailSchema = z.email().max(254)
 const loginInputSchema = z.object({ email: emailSchema, password: z.string().min(1).max(128) })
@@ -62,6 +63,7 @@ export class AccountService {
   constructor(
     private readonly database: Database,
     private readonly tokenSigningKey: Buffer,
+    private readonly revocationNotifier?: RevocationNotifierLike,
   ) {}
 
   async signUp(input: {
@@ -163,26 +165,26 @@ export class AccountService {
     return true
   }
 
-  disableAccount(input: {
+  async disableAccount(input: {
     tenant: Tenant
     email: string
     ipAddress: string | null
   }): Promise<boolean> {
     const email = emailSchema.parse(input.email)
     const normalizedEmail = normalizeEmail(email)
-    return this.database.begin(async (transaction) => {
-      const rows = await transaction<{ id: string }[]>`
+    const account = await this.database.begin(async (transaction) => {
+      const rows = await transaction<{ id: string; email: string }[]>`
         update accounts
         set status = 'disabled',
             failed_login_attempts = 0,
             locked_until = null,
             updated_at = now()
         where tenant_id = ${input.tenant.id} and normalized_email = ${normalizedEmail}
-        returning id
+        returning id, email
       `
       const accountId = rows[0]?.id
       if (!accountId) {
-        return false
+        return null
       }
 
       await transaction`
@@ -197,8 +199,18 @@ export class AccountService {
         eventType: 'account.disabled',
         ipAddress: input.ipAddress,
       })
-      return true
+      return { accountId, email: rows[0]!.email }
     })
+
+    if (!account) {
+      return false
+    }
+    await this.revocationNotifier?.notify(input.tenant, {
+      type: 'account.disabled',
+      accountId: account.accountId,
+      email: account.email,
+    })
+    return true
   }
 
   async resendVerification(input: {
@@ -444,7 +456,7 @@ export class AccountService {
 
     const passwordHash = await hashPassword(password)
 
-    return this.database.begin(async (transaction) => {
+    const reset = await this.database.begin(async (transaction) => {
       const consumed = await transaction<{ account_id: string }[]>`
         update one_time_tokens set consumed_at = now()
         where tenant_id = ${input.tenant.id}
@@ -457,19 +469,20 @@ export class AccountService {
 
       const accountId = consumed[0]?.account_id
       if (!accountId) {
-        return false
+        return null
       }
 
-      const updated = await transaction`
+      const updated = await transaction<{ email: string }[]>`
         update accounts
         set password_hash = ${passwordHash},
             failed_login_attempts = 0,
             locked_until = null,
             updated_at = now()
         where tenant_id = ${input.tenant.id} and id = ${accountId} and status = 'active'
+        returning email
       `
 
-      if (updated.count === 0) {
+      if (updated.length === 0) {
         throw new Error('Password reset account is not active')
       }
 
@@ -486,8 +499,18 @@ export class AccountService {
         ipAddress: input.ipAddress,
       })
 
-      return true
+      return { accountId, email: updated[0]!.email }
     })
+
+    if (!reset) {
+      return false
+    }
+    await this.revocationNotifier?.notify(input.tenant, {
+      type: 'password_reset',
+      accountId: reset.accountId,
+      email: reset.email,
+    })
+    return true
   }
 
   async findAccount(tenantId: string, accountId: string): Promise<Account | null> {

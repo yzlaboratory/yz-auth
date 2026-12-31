@@ -12,6 +12,7 @@ This directory records the architectural decisions for yz-auth. ADRs are immutab
 | [0006](0006-manage-infrastructure-and-dns-with-terraform.md) | Manage infrastructure and Porkbun DNS with Terraform |
 | [0007](0007-deploy-with-docker-compose.md) | Deploy with Docker Compose |
 | [0008](0008-secure-email-password-lifecycle.md) | Secure the email/password lifecycle |
+| [0009](0009-tenant-internal-api-and-revocation-webhooks.md) | Tenant-scoped internal API and revocation webhooks |
 
 ## Initially deferred
 

@@ -11,6 +11,7 @@ import { ZodError } from 'zod'
 import { registerAccountRoutes } from './accounts/routes.js'
 import { registerInternalRoutes } from './accounts/internal-routes.js'
 import { AccountService } from './accounts/account-service.js'
+import { RevocationNotifier } from './accounts/revocation-notifier.js'
 import { ClientError } from './client-error.js'
 import type { AppConfig } from './config.js'
 import { createDatabase, type Database } from './db/database.js'
@@ -39,7 +40,11 @@ export async function buildApp(
   const database = createDatabase(config.databaseUrl)
 
   const tenants = new TenantService(database, config.encryptionKey)
-  const accounts = new AccountService(database, config.encryptionKey)
+  const accounts = new AccountService(
+    database,
+    config.encryptionKey,
+    new RevocationNotifier(config.internalApiToken),
+  )
   const providers = new OidcProviderManager(database, tenants, accounts, config)
   const mailSender = dependencies.mailSender ?? createMailSender(config.email)
   const startOutboxWorker = dependencies.startOutboxWorker ?? true

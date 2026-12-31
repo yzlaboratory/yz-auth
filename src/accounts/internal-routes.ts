@@ -1,7 +1,8 @@
-import { createHmac, timingSafeEqual } from 'node:crypto'
+import { timingSafeEqual } from 'node:crypto'
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify'
 import { z } from 'zod'
 import type { AppConfig } from '../config.js'
+import { deriveTenantToken } from '../security/tenant-token.js'
 import type { Tenant, TenantService } from '../tenants/tenant-service.js'
 import { clientIp, sensitiveRateLimit } from '../web/rate-limit.js'
 import type { AccountService } from './account-service.js'
@@ -36,12 +37,6 @@ const resetConsumeSchema = z.object({
   token: z.string().min(32).max(200),
   password: z.string().min(1).max(128),
 })
-
-export function deriveTenantToken(masterToken: string, slug: string): string {
-  return createHmac('sha256', masterToken)
-    .update(`internal-api:${slug}`)
-    .digest('hex')
-}
 
 export function registerInternalRoutes(
   app: FastifyInstance,

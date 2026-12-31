@@ -193,4 +193,10 @@ const migrations = [
       alter table email_outbox add column action_url_base text;
     `,
   },
+  {
+    version: '0007_tenant_revocation_webhook',
+    sql: `
+      alter table tenants add column revocation_webhook_url text;
+    `,
+  },
 ] as const

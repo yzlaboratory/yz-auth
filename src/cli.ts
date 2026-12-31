@@ -6,6 +6,7 @@ import { loadEnvironmentFile } from './load-environment.js'
 import { required } from './required.js'
 import { createEncryptionKey } from './security/secret-cipher.js'
 import { AccountService } from './accounts/account-service.js'
+import { RevocationNotifier } from './accounts/revocation-notifier.js'
 import { TenantService } from './tenants/tenant-service.js'
 
 loadEnvironmentFile()
@@ -24,6 +25,7 @@ const { values, positionals } = parseArgs({
     public: { type: 'boolean' },
     'skip-consent': { type: 'boolean' },
     email: { type: 'string' },
+    url: { type: 'string' },
   },
 })
 
@@ -40,7 +42,11 @@ if (resource === 'secrets' && action === 'generate') {
 const config = loadConfig()
 const database = createDatabase(config.databaseUrl)
 const tenants = new TenantService(database, config.encryptionKey)
-const accounts = new AccountService(database, config.encryptionKey)
+const accounts = new AccountService(
+  database,
+  config.encryptionKey,
+  new RevocationNotifier(config.internalApiToken),
+)
 
 try {
   if (resource === 'db' && action === 'migrate') {
@@ -60,6 +66,7 @@ async function executeCommand(): Promise<void> {
     'tenants disable': disableTenant,
     'tenants enable-signup': () => setTenantSignup(true),
     'tenants disable-signup': () => setTenantSignup(false),
+    'tenants set-revocation-webhook': setRevocationWebhook,
     'accounts disable': disableAccount,
     'clients create': createClient,
     'clients list': listClients,
@@ -70,7 +77,7 @@ async function executeCommand(): Promise<void> {
   const command = commands[`${resource} ${action}`]
 
   if (!command) {
-    throw new Error('Expected db migrate, tenants create|list|disable|enable-signup|disable-signup, accounts disable, clients create|list|disable|rotate-secret, or secrets generate')
+    throw new Error('Expected db migrate, tenants create|list|disable|enable-signup|disable-signup|set-revocation-webhook, accounts disable, clients create|list|disable|rotate-secret, or secrets generate')
   }
 
   await command()
@@ -97,6 +104,13 @@ async function disableTenant(): Promise<void> {
 async function setTenantSignup(enabled: boolean): Promise<void> {
   const updated = await tenants.setSignupEnabled(required(values.slug, '--slug'), enabled)
   print({ signupEnabled: updated ? enabled : null })
+  process.exitCode = updated ? 0 : 1
+}
+
+async function setRevocationWebhook(): Promise<void> {
+  const url = values.url?.trim() ? values.url.trim() : null
+  const updated = await tenants.setRevocationWebhook(required(values.slug, '--slug'), url)
+  print({ revocationWebhookUrl: updated ? url : null })
   process.exitCode = updated ? 0 : 1
 }
 

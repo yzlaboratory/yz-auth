@@ -26,6 +26,7 @@ export interface Tenant {
   name: string
   status: 'active' | 'disabled'
   signupEnabled: boolean
+  revocationWebhookUrl: string | null
   updatedAt: string
 }
 
@@ -62,6 +63,7 @@ interface TenantBaseRow {
   name: string
   status: 'active' | 'disabled'
   signup_enabled: boolean
+  revocation_webhook_url: string | null
   updated_at: string
 }
 
@@ -160,6 +162,19 @@ export class TenantService {
   async setSignupEnabled(slug: string, enabled: boolean): Promise<boolean> {
     const rows = await this.database<TenantRow[]>`
       update tenants set signup_enabled = ${enabled}, updated_at = now()
+      where slug = ${slug}
+      returning ${this.tenantColumns}
+    `
+
+    return rows.length === 1
+  }
+
+  async setRevocationWebhook(slug: string, url: string | null): Promise<boolean> {
+    if (url !== null) {
+      assertValidHttpsUri(url)
+    }
+    const rows = await this.database<TenantRow[]>`
+      update tenants set revocation_webhook_url = ${url}, updated_at = now()
       where slug = ${slug}
       returning ${this.tenantColumns}
     `
@@ -282,7 +297,7 @@ export class TenantService {
   }
 
   private get tenantColumns() {
-    return this.database`id, slug, name, status, signup_enabled, updated_at::text as updated_at`
+    return this.database`id, slug, name, status, signup_enabled, revocation_webhook_url, updated_at::text as updated_at`
   }
 
   private get clientColumns() {
@@ -306,6 +321,7 @@ export class TenantService {
       name: row.name,
       status: row.status,
       signupEnabled: row.signup_enabled,
+      revocationWebhookUrl: row.revocation_webhook_url,
       updatedAt: row.updated_at,
     }
   }

@@ -2,10 +2,8 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import rateLimit from '@fastify/rate-limit'
 import Fastify from 'fastify'
-import {
-  deriveTenantToken,
-  registerInternalRoutes,
-} from '../src/accounts/internal-routes.js'
+import { registerInternalRoutes } from '../src/accounts/internal-routes.js'
+import { deriveTenantToken } from '../src/security/tenant-token.js'
 import type { AccountService } from '../src/accounts/account-service.js'
 import type { AppConfig } from '../src/config.js'
 import type { TenantService } from '../src/tenants/tenant-service.js'
